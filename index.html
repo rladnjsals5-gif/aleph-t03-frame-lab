@@ -206,7 +206,30 @@ function drawBackdrop(c,w,h,bg){const g=c.createLinearGradient(0,0,w,h);if(bg.st
 }
 function fillImageCover(c,img,w,h){c.fillStyle='#ffffff';c.fillRect(0,0,w,h);const k=Math.max(w/img.naturalWidth,h/img.naturalHeight);const dw=img.naturalWidth*k,dh=img.naturalHeight*k;c.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);}
 function graphemes(text){if(typeof Intl!=='undefined'&&Intl.Segmenter){return Array.from(new Intl.Segmenter('ko',{granularity:'grapheme'}).segment(text),x=>x.segment);}return Array.from(text);}
-function layoutText(c,txt,maxWidth,size,weight,font){c.font=weight+' '+size+'px '+font;const rows=[];for(const paragraph of txt.split('\n')){if(paragraph===''){rows.push('');continue;}let line='';for(const piece of graphemes(paragraph)){const attempt=line+piece;if(c.measureText(attempt).width>maxWidth&&line){rows.push(line);line=piece;}else line=attempt;}rows.push(line);}return rows;}
+function layoutText(c,txt,maxWidth,size,weight,font){
+ c.font=weight+' '+size+'px '+font;
+ const rows=[];
+ for(const paragraph of txt.split('\n')){
+  if(paragraph===''){rows.push('');continue;}
+  let line='';
+  for(const token of paragraph.match(/\s+|\S+/gu)||[]){
+   if(/^\s+$/u.test(token)){if(line)line+=' ';continue;}
+   const candidate=line+token;
+   if(c.measureText(candidate).width<=maxWidth){line=candidate;continue;}
+   if(line.trim()){rows.push(line.trimEnd());line='';}
+   if(c.measureText(token).width<=maxWidth){line=token;continue;}
+   let chunk='';
+   for(const piece of graphemes(token)){
+    const next=chunk+piece;
+    if(chunk&&c.measureText(next).width>maxWidth){rows.push(chunk);chunk=piece;}
+    else chunk=next;
+   }
+   line=chunk;
+  }
+  rows.push(line.trimEnd());
+ }
+ return rows;
+}
 function calculateLayout(c,p,w,h){const t=p.text;if(!t.content)return {lines:[],size:t.size,lineHeight:t.size*1.28,centerX:w*t.x/100,centerY:h*t.y/100,top:0,height:0,left:0,maxWidth:w*t.maxWidth/100};let size=t.size,lines=[],lineHeight=0,limit=w*t.maxWidth/100;const weight=t.bold?'800':'500',font=FONT_FAMILIES[t.font];for(;size>=14;size--){lines=layoutText(c,t.content,limit,size,weight,font);lineHeight=size*1.3;const blockHeight=lines.length*lineHeight;if(blockHeight<=h*.88)break;}if(size<14)size=14;
  const centerX=Math.min(w-limit/2,Math.max(limit/2,w*t.x/100));const height=lines.length*lineHeight;const centerY=Math.max(height/2+12,Math.min(h-height/2-12,h*t.y/100));return {lines,size,lineHeight,centerX,centerY,top:centerY-height/2,height,left:centerX-limit/2,maxWidth:limit,weight,font};}
 function renderToCanvas(target,p,img){const [w,h]=RATIOS[p.ratio];target.width=w;target.height=h;const c=target.getContext('2d',{alpha:false});c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';if(p.bg.type==='image'&&img&&img.naturalWidth)fillImageCover(c,img,w,h);else if(p.bg.type==='generated')drawBackdrop(c,w,h,p.bg);else{c.fillStyle='#e4e8ec';c.fillRect(0,0,w,h);}
@@ -247,7 +270,7 @@ async function importProjectFile(file){if(!file)return;if(file.size>MAX_JSON){st
 el('jsonInput').addEventListener('change',e=>{const f=e.target.files?.[0];importProjectFile(f);e.target.value='';});
 function diagnosticCases(){return [
  ['긴 한글 문구',t=>t.content='아주 긴 한글 문장을 입력하면 미리보기 영역에서 글자가 잘리지 않도록 자동으로 줄을 나누어 배치해야 합니다. 이 문장은 화면의 크기가 달라져도 같은 규칙으로 렌더링되어야 합니다.'],
- ['한글·English 혼합',t=>t.content='Hello 안녕하세요 2026 Secure Design!!'],
+ ['한글·English 혼합',t=>{t.content='긴 한글 문장과 English, 숫자 12345, 이모지 🔒✨🎨를 함께 입력합니다.';t.size=156;t.maxWidth=30;}],
  ['줄바꿈 3줄',t=>t.content='첫 번째 줄\n두 번째 줄\n세 번째 줄'],
  ['이모지 포함',t=>t.content='반갑습니다 🌈✨👍🏽 🎉'],
  ['빈 문구',t=>t.content=''],
@@ -259,7 +282,7 @@ function diagnosticCases(){return [
  ['모서리 배치',t=>{t.x=0;t.y=100;t.content='모서리 안내문'}],
  ['최대 글꼴·작은 영역',t=>{t.size=156;t.maxWidth=30;t.content='큰 글씨와 좁은 너비에서도 문구는 캔버스 안에 들어와야 합니다.'}]
  ];}
-function inspectCases(){const cases=diagnosticCases(),out=[];for(const [name,mut] of cases){let ok=false,detail='';try{const d=safeClone(project);d.text.content='테스트용 문구';mut(d.text,d);const tmp=document.createElement('canvas');const [w,h]=RATIOS[d.ratio];tmp.width=w;tmp.height=h;const layout=renderToCanvas(tmp,d,d.bg.type==='image'?bgImage:null);const match=tmp.width===w&&tmp.height===h;const bounds=layout.lines.length===0||(layout.top>=-1&&layout.top+layout.height<=h+1&&layout.left>=-1&&layout.left+layout.maxWidth<=w+1);ok=match&&bounds&&!validProject(d);detail=match&&bounds?'렌더링 및 경계 검사 통과':'출력 크기 또는 문구 경계를 벗어남';}catch(e){detail=e.message}out.push({name,result:ok?'PASS':'FAIL',detail});}return out;}
+function inspectCases(){const cases=diagnosticCases(),out=[];for(const [name,mut] of cases){let ok=false,detail='';try{const d=safeClone(project);d.text.content='테스트용 문구';mut(d.text,d);const tmp=document.createElement('canvas');const [w,h]=RATIOS[d.ratio];tmp.width=w;tmp.height=h;const layout=renderToCanvas(tmp,d,d.bg.type==='image'?bgImage:null);const match=tmp.width===w&&tmp.height===h;const bounds=layout.lines.length===0||(layout.top>=-1&&layout.top+layout.height<=h+1&&layout.left>=-1&&layout.left+layout.maxWidth<=w+1);const intactWord=name!=='한글·English 혼합'||layout.lines.some(line=>line.includes('English'));ok=match&&bounds&&intactWord&&!validProject(d);detail=!intactWord?'영어 단어가 줄 중간에서 분리됨':match&&bounds?'렌더링·단어 경계·문구 영역 검사 통과':'출력 크기 또는 문구 경계를 벗어남';}catch(e){detail=e.message}out.push({name,result:ok?'PASS':'FAIL',detail});}return out;}
 el('runQa').addEventListener('click',()=>{lastQa=inspectCases();el('qaResults').replaceChildren();for(const row of lastQa){const n=document.createElement('div');n.className='qa-case '+(row.result==='PASS'?'pass':'fail');n.textContent=row.name+' · '+row.result;n.title=row.detail;el('qaResults').append(n);}const good=lastQa.filter(x=>x.result==='PASS').length;el('qaSummary').textContent='자동 검사: 총 12건 / PASS '+good+'건 / FAIL '+(12-good)+'건. 실제 다운로드 이미지의 눈으로 보는 검사는 별도 진행해야 합니다.';el('downloadQa').disabled=false;status(good===12?'12건의 자동 검사에 통과했습니다. 현장 수동 검사 결과도 별도로 기록하세요.':'일부 자동 검사에서 문제가 발견되었습니다.',''+(good===12?'good':'warn'));});
 el('downloadQa').addEventListener('click',()=>{if(!lastQa.length)return;const esc=t=>'"'+String(t).replace(/"/g,'""')+'"';const rows=[['검사 항목','자동 검사 결과','설명'],...lastQa.map(x=>[x.name,x.result,x.detail])];const csv='\ufeff'+rows.map(r=>r.map(esc).join(',')).join('\r\n');downloadBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),'T03_12case_regression.csv');});
 async function init(){restore();try{const err=validProject(project);if(err)throw new Error(err);if(project.bg.type==='image'){bgImage=await loadImageFromData(project.bg.data);}refreshControls();if(!el('status').classList.contains('warn'))status('준비 완료. 문구를 편집하거나 배경 이미지를 추가해 보세요.');}catch(e){project=dataDefault();bgImage=null;refreshControls();status('저장된 초안을 읽는 중 오류가 발생했습니다. 기존 저장값은 보존했습니다.','warn');}}
