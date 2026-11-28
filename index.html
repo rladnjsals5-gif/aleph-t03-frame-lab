@@ -109,6 +109,8 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
 @media(max-width:980px){.workspace{grid-template-columns:1fr}.sidebar{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.stage{min-height:300px}.pill-row{display:none}}
 @media(max-width:680px){.topbar-inner,.intro{padding-left:14px;padding-right:14px}.workspace{padding:14px;gap:13px}.sidebar{grid-template-columns:1fr}.canvas-panel{padding:11px}.stage{padding:9px;max-height:66vh}.actionbar .btn-row{width:100%}.actionbar .btn-row button{min-width:0}.template-grid{grid-template-columns:repeat(2,1fr)}.canvas-toolbar{align-items:flex-start}.qa-results{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+.layout-warning{margin:9px 0 4px;padding:11px 13px;border-radius:9px;background:#fff3da;color:#784609;border:1px solid #eacb83;font-weight:750;font-size:.86rem;line-height:1.55}
+.layout-warning[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -140,6 +142,7 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
     <section class="panel canvas-panel" aria-label="라이브 미리보기와 다운로드"><div class="canvas-toolbar"><div><h3>실시간 미리보기</h3><p>선택한 비율이 PNG/JPEG 파일에도 그대로 적용됩니다.</p></div><div class="seg" role="group" aria-label="이미지 비율"><button type="button" class="ratio-btn active" data-ratio="1:1" aria-pressed="true">1:1</button><button type="button" class="ratio-btn" data-ratio="4:5" aria-pressed="false">4:5</button><button type="button" class="ratio-btn" data-ratio="9:16" aria-pressed="false">9:16</button></div></div>
       <div class="stage" id="canvasStage"><canvas id="artCanvas" width="1080" height="1080" aria-label="이미지와 텍스트 합성 미리보기. 캔버스를 클릭하거나 끌어서 문구를 이동할 수 있습니다.">캔버스를 지원하는 브라우저가 필요합니다.</canvas></div>
       <p class="preview-tip"><strong id="sizeLabel">1080 × 1080</strong> · 캔버스를 클릭하거나 드래그하면 문구 위치가 바뀝니다.</p>
+      <p id="layoutWarning" class="layout-warning" role="status" aria-live="polite" hidden></p>
       <div class="actionbar"><span class="subtle" id="draftState">현재 작업 자동 저장 중</span><div class="btn-row"><button id="downloadPng" class="primary" type="button">↓ PNG 저장</button><button id="downloadJpg" type="button">↓ JPEG 저장</button></div></div>
       <div id="status" role="status" aria-live="polite">편집을 시작해 보세요. 첫 화면의 배경은 도구에서 직접 그린 예시입니다.</div>
     </section>
@@ -230,12 +233,30 @@ function layoutText(c,txt,maxWidth,size,weight,font){
  }
  return rows;
 }
-function calculateLayout(c,p,w,h){const t=p.text;if(!t.content)return {lines:[],size:t.size,lineHeight:t.size*1.28,centerX:w*t.x/100,centerY:h*t.y/100,top:0,height:0,left:0,maxWidth:w*t.maxWidth/100};let size=t.size,lines=[],lineHeight=0,limit=w*t.maxWidth/100;const weight=t.bold?'800':'500',font=FONT_FAMILIES[t.font];for(;size>=14;size--){lines=layoutText(c,t.content,limit,size,weight,font);lineHeight=size*1.3;const blockHeight=lines.length*lineHeight;if(blockHeight<=h*.88)break;}if(size<14)size=14;
- const centerX=Math.min(w-limit/2,Math.max(limit/2,w*t.x/100));const height=lines.length*lineHeight;const centerY=Math.max(height/2+12,Math.min(h-height/2-12,h*t.y/100));return {lines,size,lineHeight,centerX,centerY,top:centerY-height/2,height,left:centerX-limit/2,maxWidth:limit,weight,font};}
+function calculateLayout(c,p,w,h){
+ const t=p.text,limit=w*t.maxWidth/100;
+ if(!t.content)return {lines:[],size:t.size,lineHeight:t.size*1.28,centerX:w*t.x/100,centerY:h*t.y/100,top:0,height:0,left:0,maxWidth:limit,overflow:false};
+ let size=t.size,lines=[],lineHeight=0;
+ const weight=t.bold?'800':'500',font=FONT_FAMILIES[t.font],heightLimit=h*.88;
+ for(;size>=8;size--){
+  lines=layoutText(c,t.content,limit,size,weight,font);
+  lineHeight=size*1.3;
+  if(lines.length*lineHeight<=heightLimit)break;
+ }
+ if(size<8)size=8;
+ const height=lines.length*lineHeight,overflow=height>heightLimit;
+ const centerX=Math.min(w-limit/2,Math.max(limit/2,w*t.x/100));
+ const centerY=overflow?h/2:Math.max(height/2+12,Math.min(h-height/2-12,h*t.y/100));
+ return {lines,size,lineHeight,centerX,centerY,top:centerY-height/2,height,left:centerX-limit/2,maxWidth:limit,weight,font,overflow};
+}
 function renderToCanvas(target,p,img){const [w,h]=RATIOS[p.ratio];target.width=w;target.height=h;const c=target.getContext('2d',{alpha:false});c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';if(p.bg.type==='image'&&img&&img.naturalWidth)fillImageCover(c,img,w,h);else if(p.bg.type==='generated')drawBackdrop(c,w,h,p.bg);else{c.fillStyle='#e4e8ec';c.fillRect(0,0,w,h);}
  const t=p.text,L=calculateLayout(c,p,w,h);if(!L.lines.length)return L;c.font=L.weight+' '+L.size+'px '+L.font;c.fillStyle=t.color;c.textBaseline='middle';c.textAlign=t.align;if(t.shadow){c.shadowColor='rgba(0,0,0,.65)';c.shadowBlur=Math.max(6,L.size*.19);c.shadowOffsetY=Math.max(2,L.size*.055);}else{c.shadowColor='transparent';c.shadowBlur=0;c.shadowOffsetY=0;}
  const x=t.align==='left'?L.left:t.align==='right'?L.left+L.maxWidth:L.centerX;L.lines.forEach((line,i)=>{if(line)c.fillText(line,x,L.top+(i+.5)*L.lineHeight);});c.shadowColor='transparent';return L;}
-function render(){if(!ctxCheck)return;const L=renderToCanvas(CANVAS,project,bgImage);el('sizeLabel').textContent=CANVAS.width+' × '+CANVAS.height;for(const b of document.querySelectorAll('.ratio-btn')){const active=b.dataset.ratio===project.ratio;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}for(const b of document.querySelectorAll('.sample'))b.classList.toggle('selected',project.bg.type==='generated'&&b.dataset.style===project.bg.style);return L;}
+function render(){if(!ctxCheck)return;const L=renderToCanvas(CANVAS,project,bgImage);el('sizeLabel').textContent=CANVAS.width+' × '+CANVAS.height;
+ const crowded=L.lines.length>0&&L.size<14;
+ el('layoutWarning').hidden=!(crowded||L.overflow);
+ el('layoutWarning').textContent=L.overflow?'문구 줄 수가 너무 많아 이미지 밖으로 벗어납니다. 잘린 파일을 저장하지 않도록 다운로드를 막았습니다. 줄바꿈 수를 줄여주세요.':crowded?'문구가 많아 실제 출력 글자 크기가 '+L.size+'px로 자동 축소되었습니다. 가독성을 높이려면 줄 수를 줄여주세요.':'';
+ el('downloadPng').disabled=Boolean(L.overflow);el('downloadJpg').disabled=Boolean(L.overflow);for(const b of document.querySelectorAll('.ratio-btn')){const active=b.dataset.ratio===project.ratio;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}for(const b of document.querySelectorAll('.sample'))b.classList.toggle('selected',project.bg.type==='generated'&&b.dataset.style===project.bg.style);return L;}
 function refreshControls(){const t=project.text;el('captionInput').value=t.content;el('fontFamily').value=t.font;el('alignSelect').value=t.align;el('fontSize').value=t.size;el('posX').value=t.x;el('posY').value=t.y;el('textWidth').value=t.maxWidth;el('fontColor').value=t.color;el('textShadow').checked=t.shadow;el('textBold').checked=t.bold;el('rights').value=project.rights;el('sourceNote').value=project.sourceNote;el('charCount').textContent=t.content.length;el('fontSizeValue').textContent=t.size+' px';el('posXValue').textContent=t.x+'%';el('posYValue').textContent=t.y+'%';el('textWidthValue').textContent=t.maxWidth+'%';el('imageLabel').textContent='현재: '+project.bg.name;updateTemplateList();render();}
 function updateTemplateList(){const select=el('templateSelect');select.replaceChildren();if(!templates.length){const opt=document.createElement('option');opt.textContent='저장된 템플릿 없음';opt.value='';select.append(opt);return;}for(const tpl of templates){const opt=document.createElement('option');opt.value=tpl.id;opt.textContent=tpl.name;select.append(opt);}if(templates.some(t=>t.id===selectedId))select.value=selectedId;else select.selectedIndex=0;}
 function loadImageFromData(uri){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{if(!img.naturalWidth||!img.naturalHeight)return reject(new Error('이미지 크기가 잘못되었습니다.'));resolve(img);};img.onerror=()=>reject(new Error('이미지 파일을 열 수 없습니다.'));img.src=uri;});}
@@ -256,7 +277,7 @@ async function processImageFile(file){if(!file)return;const name=file.name||'이
 el('imageInput').addEventListener('change',e=>{const f=e.target.files?.[0];processImageFile(f);e.target.value='';});const drop=el('dropZone');for(const type of ['dragenter','dragover'])drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add('drag');});for(const type of ['dragleave','drop'])drop.addEventListener(type,e=>{e.preventDefault();drop.classList.remove('drag');});drop.addEventListener('drop',e=>processImageFile(e.dataTransfer.files?.[0]));
 function slug(name){return(name||'image').trim().replace(/[^\p{L}\p{N}_-]+/gu,'_').replace(/^_+|_+$/g,'').slice(0,45)||'image';}
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2500);}
-function downloadImage(mime){if(!ctxCheck)return;if(project.rights==='unknown')status('파일은 저장할 수 있지만, 공개 사용 전 이미지 출처와 사용 권한을 확인하세요.','warn');const suffix=mime==='image/png'?'png':'jpg';CANVAS.toBlob(blob=>{if(!blob){status('이미지 파일 생성에 실패했습니다.','error');return;}downloadBlob(blob,slug(project.name)+'_'+project.ratio.replace(':','x')+'.'+suffix);if(project.rights!=='unknown')status('미리보기와 동일한 '+CANVAS.width+' × '+CANVAS.height+' '+suffix.toUpperCase()+' 이미지를 저장했습니다.');},mime,.94);}
+function downloadImage(mime){if(!ctxCheck)return;const outputLayout=calculateLayout(CANVAS.getContext('2d'),project,CANVAS.width,CANVAS.height);if(outputLayout.overflow){status('문구 일부가 잘릴 수 있어 파일 저장을 막았습니다. 줄 수를 줄여주세요.','error');return;}if(project.rights==='unknown')status('파일은 저장할 수 있지만, 공개 사용 전 이미지 출처와 사용 권한을 확인하세요.','warn');const suffix=mime==='image/png'?'png':'jpg';CANVAS.toBlob(blob=>{if(!blob){status('이미지 파일 생성에 실패했습니다.','error');return;}downloadBlob(blob,slug(project.name)+'_'+project.ratio.replace(':','x')+'.'+suffix);if(project.rights!=='unknown')status('미리보기와 동일한 '+CANVAS.width+' × '+CANVAS.height+' '+suffix.toUpperCase()+' 이미지를 저장했습니다.');},mime,.94);}
 el('downloadPng').addEventListener('click',()=>downloadImage('image/png'));el('downloadJpg').addEventListener('click',()=>downloadImage('image/jpeg'));
 el('newTemplate').addEventListener('click',async()=>{if(hasUnsaved&&!confirm('현재 변경 내용을 새 템플릿으로 저장하지 않았다면 편집이 바뀝니다. 새 편집을 시작할까요?'))return;await applyProject(dataDefault('새 카드'));selectedId='';updateTemplateList();persist();status('새 편집을 시작했습니다. 저장된 템플릿은 그대로 유지됩니다.');});
 el('saveTemplate').addEventListener('click',()=>{const name=prompt('새 템플릿 이름을 입력하세요. (1~60자)',project.name);if(name===null)return;const clean=name.trim();if(!clean||clean.length>60){status('템플릿 이름은 1~60자로 입력해야 합니다.','error');return;}if(templates.length>=60){status('템플릿은 최대 60개까지 저장할 수 있습니다.','error');return;}const d=safeClone(project);d.name=clean;const t={id:getId(),name:clean,data:d};templates.unshift(t);selectedId=t.id;project.name=clean;hasUnsaved=false;updateTemplateList();if(persist())status('템플릿 "'+clean+'"를 새로 저장했습니다. 새로고침 후에도 불러올 수 있습니다.');});
@@ -282,8 +303,17 @@ function diagnosticCases(){return [
  ['모서리 배치',t=>{t.x=0;t.y=100;t.content='모서리 안내문'}],
  ['최대 글꼴·작은 영역',t=>{t.size=156;t.maxWidth=30;t.content='큰 글씨와 좁은 너비에서도 문구는 캔버스 안에 들어와야 합니다.'}]
  ];}
-function inspectCases(){const cases=diagnosticCases(),out=[];for(const [name,mut] of cases){let ok=false,detail='';try{const d=safeClone(project);d.text.content='테스트용 문구';mut(d.text,d);const tmp=document.createElement('canvas');const [w,h]=RATIOS[d.ratio];tmp.width=w;tmp.height=h;const layout=renderToCanvas(tmp,d,d.bg.type==='image'?bgImage:null);const match=tmp.width===w&&tmp.height===h;const bounds=layout.lines.length===0||(layout.top>=-1&&layout.top+layout.height<=h+1&&layout.left>=-1&&layout.left+layout.maxWidth<=w+1);const intactWord=name!=='한글·English 혼합'||layout.lines.some(line=>line.includes('English'));ok=match&&bounds&&intactWord&&!validProject(d);detail=!intactWord?'영어 단어가 줄 중간에서 분리됨':match&&bounds?'렌더링·단어 경계·문구 영역 검사 통과':'출력 크기 또는 문구 경계를 벗어남';}catch(e){detail=e.message}out.push({name,result:ok?'PASS':'FAIL',detail});}return out;}
-el('runQa').addEventListener('click',()=>{lastQa=inspectCases();el('qaResults').replaceChildren();for(const row of lastQa){const n=document.createElement('div');n.className='qa-case '+(row.result==='PASS'?'pass':'fail');n.textContent=row.name+' · '+row.result;n.title=row.detail;el('qaResults').append(n);}const good=lastQa.filter(x=>x.result==='PASS').length;el('qaSummary').textContent='자동 검사: 총 12건 / PASS '+good+'건 / FAIL '+(12-good)+'건. 실제 다운로드 이미지의 눈으로 보는 검사는 별도 진행해야 합니다.';el('downloadQa').disabled=false;status(good===12?'12건의 자동 검사에 통과했습니다. 현장 수동 검사 결과도 별도로 기록하세요.':'일부 자동 검사에서 문제가 발견되었습니다.',''+(good===12?'good':'warn'));});
+function inspectCases(){const cases=diagnosticCases(),out=[];for(const [name,mut] of cases){let ok=false,detail='';try{const d=safeClone(project);d.text.content='테스트용 문구';mut(d.text,d);const tmp=document.createElement('canvas');const [w,h]=RATIOS[d.ratio];tmp.width=w;tmp.height=h;const layout=renderToCanvas(tmp,d,d.bg.type==='image'?bgImage:null);const match=tmp.width===w&&tmp.height===h;const bounds=layout.lines.length===0||(layout.top>=-1&&layout.top+layout.height<=h+1&&layout.left>=-1&&layout.left+layout.maxWidth<=w+1);
+ const intactWord=name!=='한글·English 혼합'||layout.lines.some(line=>line.includes('English'));
+ let multilineOk=true;
+ if(name==='줄바꿈 3줄'){
+  const stress=safeClone(d);stress.text.content=Array(120).fill('가').join('\n');stress.text.size=156;stress.text.maxWidth=30;stress.ratio='9:16';
+  const stressCanvas=document.createElement('canvas'),stressLayout=renderToCanvas(stressCanvas,stress,null),stressHeight=RATIOS[stress.ratio][1];
+  multilineOk=stressLayout.lines.length===120&&!stressLayout.overflow&&stressLayout.top>=0&&stressLayout.top+stressLayout.height<=stressHeight;
+ }
+ ok=match&&bounds&&!layout.overflow&&intactWord&&multilineOk&&!validProject(d);
+ detail=!intactWord?'영어 단어가 줄 중간에서 분리됨':!multilineOk?'120줄 입력에서 문구가 이미지 밖으로 잘림':ok?'렌더링·경계·회귀 검사 통과':'출력 크기 또는 문구 경계를 벗어남';}catch(e){detail=e.message}out.push({name,result:ok?'PASS':'FAIL',detail});}return out;}
+el('runQa').addEventListener('click',()=>{lastQa=inspectCases();el('qaResults').replaceChildren();for(const row of lastQa){const n=document.createElement('div');n.className='qa-case '+(row.result==='PASS'?'pass':'fail');n.textContent=row.name+' · '+row.result;n.title=row.detail;el('qaResults').append(n);}const good=lastQa.filter(x=>x.result==='PASS').length;el('qaSummary').textContent='자동 검사: 총 12건 (120줄 극단 입력 포함) / PASS '+good+'건 / FAIL '+(12-good)+'건. 실제 다운로드 이미지의 눈으로 보는 검사는 별도 진행해야 합니다.';el('downloadQa').disabled=false;status(good===12?'12건의 자동 검사에 통과했습니다. 현장 수동 검사 결과도 별도로 기록하세요.':'일부 자동 검사에서 문제가 발견되었습니다.',''+(good===12?'good':'warn'));});
 el('downloadQa').addEventListener('click',()=>{if(!lastQa.length)return;const esc=t=>'"'+String(t).replace(/"/g,'""')+'"';const rows=[['검사 항목','자동 검사 결과','설명'],...lastQa.map(x=>[x.name,x.result,x.detail])];const csv='\ufeff'+rows.map(r=>r.map(esc).join(',')).join('\r\n');downloadBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),'T03_12case_regression.csv');});
 async function init(){restore();try{const err=validProject(project);if(err)throw new Error(err);if(project.bg.type==='image'){bgImage=await loadImageFromData(project.bg.data);}refreshControls();if(!el('status').classList.contains('warn'))status('준비 완료. 문구를 편집하거나 배경 이미지를 추가해 보세요.');}catch(e){project=dataDefault();bgImage=null;refreshControls();status('저장된 초안을 읽는 중 오류가 발생했습니다. 기존 저장값은 보존했습니다.','warn');}}
 init();
