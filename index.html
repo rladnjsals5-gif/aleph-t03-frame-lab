@@ -111,6 +111,12 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
 .layout-warning{margin:9px 0 4px;padding:11px 13px;border-radius:9px;background:#fff3da;color:#784609;border:1px solid #eacb83;font-weight:750;font-size:.86rem;line-height:1.55}
 .layout-warning[hidden]{display:none}
+.card4-quick{margin-top:16px;padding:16px;border:1px solid #b5dcd3;border-radius:13px;background:#f4faf8}
+.card4-quick h4{font-size:1rem;color:#0b5559;margin:0 0 5px}
+.card4-quick p{font-size:.86rem;color:#45616a;line-height:1.65;margin:4px 0 10px}
+.card4-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.card4-quick .qa-results{margin-top:9px}
+.card4-quick .qa-case{font-size:.81rem;line-height:1.5}
 </style>
 </head>
 <body>
@@ -151,6 +157,16 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
       <div class="template-grid"><button id="newTemplate" type="button">새 편집</button><button id="saveTemplate" class="primary" type="button">새 템플릿 저장</button><button id="updateTemplate" type="button">선택 템플릿 수정</button><button id="deleteTemplate" class="danger" type="button">선택 템플릿 삭제</button><button id="exportJson" type="button">↓ JSON 내보내기</button><button id="importJson" type="button">↑ JSON 가져오기</button></div>
       <input id="jsonInput" class="hidden" type="file" accept="application/json,.json">
       <p class="note">JSON은 이미지와 문구, 비율, 출처 정보를 함께 저장합니다. 잘못된 JSON을 가져오면 현재 편집 내용은 유지됩니다.</p>
+      <div class="card4-quick" aria-labelledby="card4-title">
+        <h4 id="card4-title">T03 카드 4 · 원클릭 CRUD 검증</h4>
+        <p>테스트용 템플릿 4개를 생성하고, 저장값 재불러오기 → 1개 불러오기 → 수정 → 삭제 → 재불러오기를 자동으로 검사합니다. 마지막에 테스트 템플릿 3개가 남으며, 기존 템플릿과 편집 중인 이미지는 유지합니다.</p>
+        <div class="card4-buttons">
+          <button id="runCrudQa" class="primary" type="button">✓ 카드 4 자동 검사 + 증빙 CSV</button>
+          <button id="downloadCrudQa" type="button" disabled>↓ 결과 CSV 다시 받기</button>
+        </div>
+        <p id="crudSummary" class="note" role="status" aria-live="polite">검사 전 · 버튼을 한 번 누르면 진행됩니다.</p>
+        <div id="crudResults" class="qa-results" aria-live="polite"></div>
+      </div>
     </section>
     <section class="panel qa-panel" aria-labelledby="qa-title"><h3 id="qa-title">입력 검증 · 12개 테스트</h3><p>한글·영문·이모지·줄바꿈·긴 문구·세 가지 비율 등에 대해 실제 렌더링과 데이터 검증을 실행합니다. 테스트는 현재 작업을 바꾸지 않습니다.</p><button id="runQa" type="button">12개 검사 실행</button><button id="downloadQa" type="button" style="margin-left:5px" disabled>검사 결과 CSV</button><div id="qaSummary" class="note"></div><div id="qaResults" class="qa-results" aria-live="polite"></div></section>
   </div>
@@ -290,6 +306,83 @@ el('templateSelect').addEventListener('change',e=>{selectedId=e.target.value;per
 el('loadTemplate').addEventListener('click',async()=>{const t=templates.find(x=>x.id===el('templateSelect').value);if(!t){status('불러올 템플릿을 선택하세요.','warn');return;}if(hasUnsaved&&!confirm('현재 편집 변경 내용이 사라질 수 있습니다. 템플릿을 불러올까요?'))return;try{await applyProject(t.data);selectedId=t.id;updateTemplateList();hasUnsaved=false;status('저장된 템플릿 "'+t.name+'"를 불러왔습니다.');}catch(e){status('템플릿을 불러올 수 없습니다: '+e.message,'error');}});
 el('updateTemplate').addEventListener('click',()=>{const id=el('templateSelect').value,t=templates.find(x=>x.id===id);if(!t){status('수정 저장할 템플릿이 없습니다.','warn');return;}if(!confirm('"'+t.name+'" 템플릿을 현재 편집 내용으로 덮어쓸까요?'))return;t.data=safeClone(project);t.name=project.name;selectedId=id;hasUnsaved=false;updateTemplateList();persist();status('선택한 템플릿을 수정 저장했습니다. 새로고침 후에도 유지됩니다.');});
 el('deleteTemplate').addEventListener('click',()=>{const id=el('templateSelect').value,t=templates.find(x=>x.id===id);if(!t){status('삭제할 템플릿이 없습니다.','warn');return;}if(!confirm('"'+t.name+'" 템플릿을 삭제하시겠습니까? 삭제한 템플릿은 복구되지 않습니다.'))return;templates=templates.filter(x=>x.id!==id);selectedId=templates[0]?.id||'';updateTemplateList();persist();status('템플릿 "'+t.name+'"를 삭제했습니다. 현재 캔버스 편집 내용은 유지됩니다.');});
+// Card 4 evidence: the same project validation, browser storage and restore routines used in normal editing.
+let lastCrudQa=[];
+function crudEvidenceCsv(){
+ if(!lastCrudQa.length)return;
+ const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const rows=[['검사 단계','결과','검증 내용'],...lastCrudQa.map(r=>[r.name,r.result,r.detail])];
+ downloadBlob(new Blob(['\ufeff'+rows.map(row=>row.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'T03_card4_template_CRUD_evidence.csv');
+}
+function crudAssert(value,description){if(!value)throw new Error(description);}
+async function runCrudQa(){
+ const runButton=el('runCrudQa');runButton.disabled=true;
+ const originalRaw=localStorage.getItem(STORAGE);
+ const originalDraft=safeClone(project),originalSelected=selectedId,originalBg=bgImage,originalUnsaved=hasUnsaved;
+ const originals=new Map(templates.map(t=>[t.id,JSON.stringify(t)]));
+ const recorded=[];
+ function check(name,value,detail){crudAssert(value,detail);recorded.push({name,result:'PASS',detail});}
+ function persistOrThrow(){crudAssert(persist(),'LocalStorage 저장 실패');}
+ function checkOriginals(){return [...originals].every(([id,serialized])=>templates.some(t=>t.id===id&&JSON.stringify(t)===serialized));}
+ try{
+  crudAssert(templates.length<=56,'템플릿이 57개 이상 있어 테스트용 4개를 추가할 수 없습니다.');
+  const tag=Date.now().toString(36);
+  const titles=['자기소개 카드','명언 카드','프로젝트 홍보 카드','삭제 검증 카드'];
+  const styles=['teal','sunset','night','teal'],ratios=['1:1','4:5','9:16','1:1'];
+  const created=titles.map((title,i)=>{
+   const data=dataDefault(title);data.bg.style=styles[i];data.ratio=ratios[i];
+   data.text.content=['안녕하세요\nFRAME LAB입니다','오늘의 배움이\n내일의 성장으로','SECURE MAZE\nAI와 인프라를 연결하다','삭제 테스트를 위한 임시 카드'][i];
+   data.text.size=60+i*4;
+   return {id:getId(),name:'[T03검사 '+tag+'] '+title,data:{...data,name:'[T03검사 '+tag+'] '+title}};
+  });
+  crudAssert(created.every(t=>!validProject(t.data)),'생성용 템플릿 데이터 검증 실패');
+  templates.unshift(...created);persistOrThrow();
+  check('생성(Create)',created.length===4&&created.every(t=>templates.some(x=>x.id===t.id)),'서로 다른 템플릿 4개 저장 (필수 3개 이상)');
+  restore();
+  check('저장·새로고침 재현',created.every(t=>templates.some(x=>x.id===t.id)),'LocalStorage에서 4개 다시 불러오기 성공');
+  const readRecord=templates.find(x=>x.id===created[1].id);
+  await applyProject(readRecord.data,{save:false});
+  check('불러오기(Read)',el('captionInput').value===readRecord.data.text.content&&project.name===readRecord.data.name,'명언 카드 불러오기 및 편집창 값 일치');
+  restore();
+  const target=templates.find(x=>x.id===created[0].id);
+  target.data.text.content='수정 완료: T03 템플릿 수정 기능 PASS';
+  target.data.text.color='#fff2ae';
+  persistOrThrow();
+  restore();
+  check('수정(Update)',templates.some(t=>t.id===created[0].id&&t.data.text.content==='수정 완료: T03 템플릿 수정 기능 PASS'&&t.data.text.color==='#fff2ae'),'자기소개 카드 문구·색상 수정 후 저장값 재불러오기');
+  templates=templates.filter(t=>t.id!==created[3].id);persistOrThrow();restore();
+  check('삭제(Delete)',!templates.some(t=>t.id===created[3].id),'삭제 검증 카드 1개 삭제 후 재불러오기에서도 사라짐');
+  check('재시작 후 최종 상태',created.slice(0,3).every(t=>templates.some(x=>x.id===t.id))&&checkOriginals(),'검사용 카드 3개 유지 및 기존 템플릿 내용 불변');
+  check('편집 초안 보존',JSON.stringify(project)===JSON.stringify(originalDraft),'기존 편집 중인 초안을 LocalStorage에서 복원');
+  lastCrudQa=recorded;
+  el('crudSummary').textContent='자동 검사 '+recorded.length+'건 PASS / 0건 FAIL · 새 템플릿 3개 유지 · 기존 템플릿 보존 · 증빙 CSV 생성';
+  status('카드 4 CRUD 자동 검증에 통과했습니다. 기존 작업은 보존되었고 검사 템플릿 3개가 남았습니다.');
+ }catch(e){
+  recorded.push({name:'검사 중단',result:'FAIL',detail:e.message});
+  try{
+   if(originalRaw===null)localStorage.removeItem(STORAGE);
+   else localStorage.setItem(STORAGE,originalRaw);
+   restore();
+  }catch(recoveryError){recorded.push({name:'저장값 복구',result:'FAIL',detail:recoveryError.message});}
+  lastCrudQa=recorded;
+  el('crudSummary').textContent='검사 실패 · '+e.message+' · 변경 전 저장값 복구 시도';
+  status('CRUD 검사 실패: '+e.message,'error');
+ }finally{
+  project=originalDraft;bgImage=originalBg;selectedId=originalSelected;hasUnsaved=originalUnsaved;
+  refreshControls();
+  // Do not rewrite the saved templates here: the successful test must remain stored.
+  el('crudResults').replaceChildren();
+  for(const row of lastCrudQa){
+   const cell=document.createElement('div');cell.className='qa-case '+(row.result==='PASS'?'pass':'fail');
+   cell.textContent=(row.result==='PASS'?'✓ ':'✕ ')+row.name+' · '+row.result+' · '+row.detail;el('crudResults').append(cell);
+  }
+  el('downloadCrudQa').disabled=!lastCrudQa.length;
+  runButton.disabled=false;
+  if(lastCrudQa.length)crudEvidenceCsv();
+ }
+}
+el('runCrudQa').addEventListener('click',runCrudQa);
+el('downloadCrudQa').addEventListener('click',crudEvidenceCsv);
 el('exportJson').addEventListener('click',()=>{const data={format:'T03-IMAGE-TEXT-TEMPLATE',version:1,exportedAt:new Date().toISOString(),project:safeClone(project),usage:{ownership:project.rights,attribution:project.sourceNote,privacy:'이미지·문구에 개인정보나 비밀정보 포함 여부는 사용자가 공개 전 확인해야 합니다.'}};const text=JSON.stringify(data,null,2);downloadBlob(new Blob([text],{type:'application/json;charset=utf-8'}),slug(project.name)+'_template.json');status('템플릿 JSON을 저장했습니다. 원본 이미지가 있는 경우 JSON에 포함됩니다.');});
 el('importJson').addEventListener('click',()=>el('jsonInput').click());
 async function importProjectFile(file){if(!file)return;if(file.size>MAX_JSON){status('JSON 파일은 4MB 이하만 가져올 수 있습니다. 기존 편집 내용은 유지됩니다.','error');return;}try{const raw=await file.text();let data;try{data=JSON.parse(raw);}catch{throw new Error('JSON 문법 오류입니다.');}if(!data||data.format!=='T03-IMAGE-TEXT-TEMPLATE'||data.version!==1)throw new Error('지원하는 JSON 형식 또는 필수 버전 항목이 없습니다.');const err=validProject(data.project);if(err)throw new Error(err);await applyProject(data.project);selectedId='';updateTemplateList();persist();status('정상 JSON을 불러왔습니다. 문구·비율·배경과 출처 정보가 복원되었습니다.');}catch(e){status('JSON 가져오기 거부: '+e.message+' 기존 편집 내용은 유지됩니다.','error');}}
