@@ -167,6 +167,21 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
         <p id="crudSummary" class="note" role="status" aria-live="polite">검사 전 · 버튼을 한 번 누르면 진행됩니다.</p>
         <div id="crudResults" class="qa-results" aria-live="polite"></div>
       </div>
+      <div class="card4-quick" id="card5-panel" aria-labelledby="card5-title">
+        <h4 id="card5-title">T03 카드 5 · JSON 안전성 검사와 완성 이미지</h4>
+        <p>정상 JSON 불러오기, 문법 오류 JSON 거부, 필수 항목 누락 거부, 기존 편집·템플릿 보존을 자동 검증합니다. 검사 결과 CSV가 생성됩니다.</p>
+        <div class="card4-buttons"><button type="button" class="primary" id="runJsonQa">✓ 카드 5 JSON 자동 검사 + 증빙 CSV</button><button type="button" id="downloadJsonQa" disabled>↓ 결과 CSV 다시 받기</button></div>
+        <p id="jsonQaSummary" class="note" aria-live="polite" role="status">검사 전 · 템플릿과 현재 편집 내용은 유지됩니다.</p>
+        <div id="jsonQaResults" class="qa-results" aria-live="polite"></div>
+        <h4 style="margin-top:15px">과제 제출용 완성 이미지 3개</h4>
+        <p>도구가 직접 생성하는 배경·예시 문구로 만듭니다. 공개 전 이미지의 사용 권한과 개인·위치·비밀 정보 포함 여부를 마지막으로 확인하세요.</p>
+        <div class="card4-buttons">
+         <button type="button" data-card5-export="0">↓ ① 1:1 PNG</button>
+         <button type="button" data-card5-export="1">↓ ② 4:5 PNG</button>
+         <button type="button" data-card5-export="2">↓ ③ 9:16 PNG</button>
+        </div>
+        <p class="note">세 파일은 현재 편집 작업과 관계없이 원본 창작 예시로 생성됩니다. 업로드한 외부 사진은 사용하지 않습니다.</p>
+      </div>
     </section>
     <section class="panel qa-panel" aria-labelledby="qa-title"><h3 id="qa-title">입력 검증 · 12개 테스트</h3><p>한글·영문·이모지·줄바꿈·긴 문구·세 가지 비율 등에 대해 실제 렌더링과 데이터 검증을 실행합니다. 테스트는 현재 작업을 바꾸지 않습니다.</p><button id="runQa" type="button">12개 검사 실행</button><button id="downloadQa" type="button" style="margin-left:5px" disabled>검사 결과 CSV</button><div id="qaSummary" class="note"></div><div id="qaResults" class="qa-results" aria-live="polite"></div></section>
   </div>
@@ -385,8 +400,84 @@ el('runCrudQa').addEventListener('click',runCrudQa);
 el('downloadCrudQa').addEventListener('click',crudEvidenceCsv);
 el('exportJson').addEventListener('click',()=>{const data={format:'T03-IMAGE-TEXT-TEMPLATE',version:1,exportedAt:new Date().toISOString(),project:safeClone(project),usage:{ownership:project.rights,attribution:project.sourceNote,privacy:'이미지·문구에 개인정보나 비밀정보 포함 여부는 사용자가 공개 전 확인해야 합니다.'}};const text=JSON.stringify(data,null,2);downloadBlob(new Blob([text],{type:'application/json;charset=utf-8'}),slug(project.name)+'_template.json');status('템플릿 JSON을 저장했습니다. 원본 이미지가 있는 경우 JSON에 포함됩니다.');});
 el('importJson').addEventListener('click',()=>el('jsonInput').click());
-async function importProjectFile(file){if(!file)return;if(file.size>MAX_JSON){status('JSON 파일은 4MB 이하만 가져올 수 있습니다. 기존 편집 내용은 유지됩니다.','error');return;}try{const raw=await file.text();let data;try{data=JSON.parse(raw);}catch{throw new Error('JSON 문법 오류입니다.');}if(!data||data.format!=='T03-IMAGE-TEXT-TEMPLATE'||data.version!==1)throw new Error('지원하는 JSON 형식 또는 필수 버전 항목이 없습니다.');const err=validProject(data.project);if(err)throw new Error(err);await applyProject(data.project);selectedId='';updateTemplateList();persist();status('정상 JSON을 불러왔습니다. 문구·비율·배경과 출처 정보가 복원되었습니다.');}catch(e){status('JSON 가져오기 거부: '+e.message+' 기존 편집 내용은 유지됩니다.','error');}}
+function parseImportedProject(raw){
+ let data;try{data=JSON.parse(raw);}catch{throw new Error('JSON 문법 오류입니다.');}
+ if(!data||data.format!=='T03-IMAGE-TEXT-TEMPLATE'||data.version!==1)throw new Error('지원하는 JSON 형식 또는 필수 버전 항목이 없습니다.');
+ const err=validProject(data.project);if(err)throw new Error(err);
+ return safeClone(data.project);
+}
+async function importProjectFile(file){if(!file)return;if(file.size>MAX_JSON){status('JSON 파일은 4MB 이하만 가져올 수 있습니다. 기존 편집 내용은 유지됩니다.','error');return;}try{const p=parseImportedProject(await file.text());await applyProject(p);selectedId='';updateTemplateList();persist();status('정상 JSON을 불러왔습니다. 문구·비율·배경과 출처 정보가 복원되었습니다.');}catch(e){status('JSON 가져오기 거부: '+e.message+' 기존 편집 내용은 유지됩니다.','error');}}
 el('jsonInput').addEventListener('change',e=>{const f=e.target.files?.[0];importProjectFile(f);e.target.value='';});
+// Card 5 diagnostic routines reuse production JSON validation and canvas rendering.
+let lastJsonQa=[];
+function card5Demo(index){
+ const styles=['teal','sunset','night'];
+ const t=makeStarter(styles[index],index).data;
+ t.rights='self';t.sourceNote='FRAME LAB 자체 생성 배경 및 문구 · 외부 원본 사용 없음';
+ return t;
+}
+function jsonQaCsv(){
+ if(!lastJsonQa.length)return;
+ const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const rows=[['검사 항목','결과','상세'],...lastJsonQa.map(r=>[r.name,r.result,r.detail])];
+ downloadBlob(new Blob(['\ufeff'+rows.map(row=>row.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'T03_card5_JSON_validation_evidence.csv');
+}
+async function runJsonQa(){
+ el('runJsonQa').disabled=true;
+ const originalProject=safeClone(project),originalBg=bgImage,originalId=selectedId,originalUnsaved=hasUnsaved;
+ const rawBefore=localStorage.getItem(STORAGE),templateBefore=JSON.stringify(templates);
+ const steps=[];let failed=false;
+ const check=(name,predicate,detail)=>{
+  if(!predicate)throw new Error(name+': '+detail);
+  steps.push({name,result:'PASS',detail});
+ };
+ try{
+  const valid=card5Demo(0);
+  const doc={format:'T03-IMAGE-TEXT-TEMPLATE',version:1,project:valid,usage:{ownership:'self',attribution:valid.sourceNote}};
+  const imported=parseImportedProject(JSON.stringify(doc));
+  await applyProject(imported,{save:false});
+  check('정상 JSON 복원',project.text.content===valid.text.content&&project.ratio===valid.ratio&&project.bg.style===valid.bg.style,'필수 필드·배경·문구·비율 정상 복원');
+  check('출처·사용 권한 유지',project.rights==='self'&&project.sourceNote===valid.sourceNote,'직접 생성 이미지의 소유·출처 정보가 유지됨');
+  const validSnapshot=JSON.stringify(project);
+  let invalidRejected=false;try{parseImportedProject('{broken-json');}catch(e){invalidRejected=/JSON 문법 오류/.test(e.message);}
+  check('문법 오류 JSON 거부',invalidRejected&&JSON.stringify(project)===validSnapshot,'잘못된 구문을 거부하고 현재 편집값 보존');
+  const missing={...doc,project:{...valid,text:undefined}};
+  let missingRejected=false;try{parseImportedProject(JSON.stringify(missing));}catch(e){missingRejected=/문구 설정/.test(e.message);}
+  check('필수 항목 누락 JSON 거부',missingRejected&&JSON.stringify(project)===validSnapshot,'문구 필드가 없는 JSON을 거부하고 현재 편집값 보존');
+  const demos=[0,1,2].map(card5Demo);
+  check('완성 이미지 3종 검사',demos.every((d,i)=>d.ratio===['1:1','4:5','9:16'][i]&&d.bg.type==='generated'&&d.rights==='self'&&!validProject(d)),'1:1, 4:5, 9:16 각 1개 · 외부 파일 사용 안 함');
+  check('개인정보·위치·비밀값 입력 확인',demos.every(d=>!/(?:@|https?:\/\/|010[- ]?\d|password|token|secret|GPS)/i.test(d.text.content+d.sourceNote)),'예시 문구에 연락처·링크·비밀번호·토큰·좌표가 없음');
+  check('기존 저장값 유지',localStorage.getItem(STORAGE)===rawBefore&&JSON.stringify(templates)===templateBefore,'자동 검사 중 LocalStorage와 템플릿은 변경하지 않음');
+ }catch(e){steps.push({name:'검사 실패',result:'FAIL',detail:e.message});failed=true;}
+ finally{
+  project=originalProject;bgImage=originalBg;selectedId=originalId;hasUnsaved=originalUnsaved;refreshControls();
+  if(localStorage.getItem(STORAGE)!==rawBefore){
+   try{if(rawBefore===null)localStorage.removeItem(STORAGE);else localStorage.setItem(STORAGE,rawBefore);}catch(e){steps.push({name:'저장값 복원 실패',result:'FAIL',detail:e.message});failed=true;}
+  }
+  lastJsonQa=steps;
+  const pass=steps.filter(r=>r.result==='PASS').length;
+  const fail=steps.filter(r=>r.result==='FAIL').length;
+  el('jsonQaSummary').textContent='카드 5 검사: '+pass+'건 PASS / '+fail+'건 FAIL · 3종 완성 이미지 개별 다운로드 가능';
+  el('jsonQaResults').replaceChildren();
+  for(const row of steps){const cell=document.createElement('div');cell.className='qa-case '+(row.result==='PASS'?'pass':'fail');cell.textContent=(row.result==='PASS'?'✓ ':'✕ ')+row.name+' · '+row.result+' · '+row.detail;el('jsonQaResults').append(cell);}
+  el('downloadJsonQa').disabled=false;el('runJsonQa').disabled=false;
+  status(fail===0?'카드 5 JSON 검사 통과. 완성 이미지 3개를 내려받아 최종 확인해 주세요.':'JSON 검사 일부 실패. 결과를 확인해 주세요.',fail===0?'good':'warn');
+  try{jsonQaCsv();}catch(e){status('검사는 끝났지만 CSV 다운로드에 실패했습니다. 결과 CSV 다시 받기를 눌러주세요.','warn');}
+ }
+}
+el('runJsonQa').addEventListener('click',runJsonQa);
+el('downloadJsonQa').addEventListener('click',jsonQaCsv);
+for(const button of document.querySelectorAll('[data-card5-export]'))button.addEventListener('click',()=>{
+ const i=Number(button.dataset.card5Export),p=card5Demo(i);
+ const off=document.createElement('canvas'),layout=renderToCanvas(off,p,null);
+ if(layout.overflow){status('완성 이미지가 캔버스를 벗어나 저장하지 않았습니다.','error');return;}
+ off.toBlob(blob=>{
+  if(!blob){status('완성 이미지 생성 실패','error');return;}
+  const name='T03_complete_'+['1x1','4x5','9x16'][i]+'.png';
+  downloadBlob(blob,name);
+  status('완성 이미지 '+(i+1)+'/3 저장: '+name+' · 출처: 자체 제작, 외부 사진 사용 없음');
+ },'image/png');
+});
 function diagnosticCases(){return [
  ['긴 한글 문구',t=>t.content='아주 긴 한글 문장을 입력하면 미리보기 영역에서 글자가 잘리지 않도록 자동으로 줄을 나누어 배치해야 합니다. 이 문장은 화면의 크기가 달라져도 같은 규칙으로 렌더링되어야 합니다.'],
  ['한글·English 혼합',t=>{t.content='긴 한글 문장과 English, 숫자 12345, 이모지 🔒✨🎨를 함께 입력합니다.';t.size=156;t.maxWidth=30;}],
