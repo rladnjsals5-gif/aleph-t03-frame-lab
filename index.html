@@ -136,7 +136,8 @@ footer{padding:16px 24px 28px;color:#7d8c9a;text-align:center;font-size:.79rem}
       <div class="field"><label for="sourceNote">출처·허가 내용 (선택)</label><input id="sourceNote" type="text" maxlength="200" placeholder="원본 제작자 또는 허가 범위 기록"></div>
     </div></section>
     <section class="panel" aria-labelledby="text-title"><div class="panel-header"><span class="step">02</span><h3 id="text-title">문구와 꾸미기</h3></div><div class="panel-content">
-      <div class="field"><div class="field-label"><label for="captionInput">이미지에 넣을 문구</label><small><span id="charCount">0</span> / 450자</small></div><textarea id="captionInput" maxlength="450" placeholder="여기에 문구를 입력하세요.&#10;줄바꿈과 이모지도 가능합니다."></textarea></div>
+      <div class="field" id="layerField" hidden><label for="layerSelect">편집할 문구</label><select id="layerSelect"><option value="text">행사명</option><option value="eventInfo">일시 · 장소</option></select></div>
+      <div class="field"><div class="field-label"><label for="captionInput" id="captionLabel">이미지에 넣을 문구</label><small><span id="charCount">0</span> / 450자</small></div><textarea id="captionInput" maxlength="450" placeholder="여기에 문구를 입력하세요.&#10;줄바꿈과 이모지도 가능합니다."></textarea></div>
       <div class="two-cols field"><div><label for="fontFamily">글꼴</label><select id="fontFamily"><option value="sans">기본 고딕</option><option value="serif">명조/세리프</option><option value="mono">고정폭</option></select></div><div><label for="alignSelect">정렬</label><select id="alignSelect"><option value="center">가운데</option><option value="left">왼쪽</option><option value="right">오른쪽</option></select></div></div>
       <div class="field"><div class="field-label"><label for="fontSize">글자 크기</label><span class="value" id="fontSizeValue">68 px</span></div><input id="fontSize" type="range" min="22" max="156" step="2" value="68"></div>
       <div class="two-cols field"><div><div class="field-label"><label for="posX">가로 위치</label><span class="value" id="posXValue">50%</span></div><input id="posX" type="range" min="0" max="100" value="50"></div><div><div class="field-label"><label for="posY">세로 위치</label><span class="value" id="posYValue">52%</span></div><input id="posY" type="range" min="0" max="100" value="52"></div></div>
@@ -213,14 +214,22 @@ function validProject(p){
   if(p.bg.type==='generated'&&!STYLES.includes(p.bg.style))return '기본 배경 설정이 올바르지 않습니다.';
   if(p.bg.type==='image'&&!isDataImage(p.bg.data))return '이미지 데이터가 누락되거나 지원되지 않습니다.';
   if(typeof p.bg.name!=='string'||p.bg.name.length>220)return '배경 파일 이름 항목이 잘못되었습니다.';
-  const t=p.text;
+  const textError=validateText(p.text);
+  if(textError)return textError;
+  if(p.eventInfo!==undefined){
+    const infoError=validateText(p.eventInfo);
+    if(infoError)return infoError;
+  }
+  if(!['self','licensed','unknown'].includes(p.rights)||typeof p.sourceNote!=='string'||p.sourceNote.length>200)return '이미지 출처·사용 권한 정보가 누락되거나 잘못되었습니다.';
+  return '';
+}
+function validateText(t){
   if(!t||typeof t!=='object')return '필수 문구 설정이 빠졌습니다.';
   if(typeof t.content!=='string'||t.content.length>450)return '문구가 없거나 450자를 초과합니다.';
   if(!['center','left','right'].includes(t.align)||!Object.hasOwn(FONT_FAMILIES,t.font))return '글꼴 또는 정렬 설정이 잘못되었습니다.';
   if(!Number.isFinite(t.x)||t.x<0||t.x>100||!Number.isFinite(t.y)||t.y<0||t.y>100)return '문구 위치 설정이 범위를 벗어났습니다.';
   if(!Number.isFinite(t.size)||t.size<22||t.size>156||!Number.isFinite(t.maxWidth)||t.maxWidth<30||t.maxWidth>96)return '문구 크기 설정이 범위를 벗어났습니다.';
   if(!isHex(t.color)||typeof t.bold!=='boolean'||typeof t.shadow!=='boolean')return '문구 색상·효과 설정이 잘못되었습니다.';
-  if(!['self','licensed','unknown'].includes(p.rights)||typeof p.sourceNote!=='string'||p.sourceNote.length>200)return '이미지 출처·사용 권한 정보가 누락되거나 잘못되었습니다.';
   return '';
 }
 function makeStarter(style,index){const d=dataDefault(['차분한 안내 카드','따뜻한 행사 포스터','밤하늘 감성 카드'][index]);d.bg.style=style;d.text.content=['오늘의 작은 시작\n내일의 큰 변화','우리의 특별한 날\n함께해요 ✨','잠시 쉬어가도\n괜찮아요 🌙'][index];d.ratio=['1:1','4:5','9:16'][index];d.text.size=[70,79,83][index];d.bg.name='도구 자체 생성 배경';return {id:getId(),name:d.name,data:d};}
@@ -286,6 +295,14 @@ function calculateLayout(c,p,w,h){
  return {lines,size,lineHeight,centerX,centerY,top:centerY-height/2,height,left:centerX-limit/2,maxWidth:limit,weight,font,overflow};
 }
 function renderToCanvas(target,p,img){const [w,h]=RATIOS[p.ratio];target.width=w;target.height=h;const c=target.getContext('2d',{alpha:false});c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';if(p.bg.type==='image'&&img&&img.naturalWidth)fillImageCover(c,img,w,h);else if(p.bg.type==='generated')drawBackdrop(c,w,h,p.bg);else{c.fillStyle='#e4e8ec';c.fillRect(0,0,w,h);}
+ const main=paintText(c,p,w,h);
+ if(p.eventInfo){
+  const detail=paintText(c,{text:p.eventInfo},w,h);
+  main.overflow=main.overflow||detail.overflow;
+ }
+ return main;
+}
+function paintText(c,p,w,h){
  const t=p.text,L=calculateLayout(c,p,w,h);if(!L.lines.length)return L;c.font=L.weight+' '+L.size+'px '+L.font;c.fillStyle=t.color;c.textBaseline='middle';c.textAlign=t.align;if(t.shadow){c.shadowColor='rgba(0,0,0,.65)';c.shadowBlur=Math.max(6,L.size*.19);c.shadowOffsetY=Math.max(2,L.size*.055);}else{c.shadowColor='transparent';c.shadowBlur=0;c.shadowOffsetY=0;}
  const x=t.align==='left'?L.left:t.align==='right'?L.left+L.maxWidth:L.centerX;L.lines.forEach((line,i)=>{if(line)c.fillText(line,x,L.top+(i+.5)*L.lineHeight);});c.shadowColor='transparent';return L;}
 function render(){if(!ctxCheck)return;const L=renderToCanvas(CANVAS,project,bgImage);el('sizeLabel').textContent=CANVAS.width+' × '+CANVAS.height;
@@ -293,15 +310,56 @@ function render(){if(!ctxCheck)return;const L=renderToCanvas(CANVAS,project,bgIm
  el('layoutWarning').hidden=!(crowded||L.overflow);
  el('layoutWarning').textContent=L.overflow?'문구 줄 수가 너무 많아 이미지 밖으로 벗어납니다. 잘린 파일을 저장하지 않도록 다운로드를 막았습니다. 줄바꿈 수를 줄여주세요.':crowded?'문구가 많아 실제 출력 글자 크기가 '+L.size+'px로 자동 축소되었습니다. 가독성을 높이려면 줄 수를 줄여주세요.':'';
  el('downloadPng').disabled=Boolean(L.overflow);el('downloadJpg').disabled=Boolean(L.overflow);for(const b of document.querySelectorAll('.ratio-btn')){const active=b.dataset.ratio===project.ratio;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));}for(const b of document.querySelectorAll('.sample'))b.classList.toggle('selected',project.bg.type==='generated'&&b.dataset.style===project.bg.style);return L;}
-function refreshControls(){const t=project.text;el('captionInput').value=t.content;el('fontFamily').value=t.font;el('alignSelect').value=t.align;el('fontSize').value=t.size;el('posX').value=t.x;el('posY').value=t.y;el('textWidth').value=t.maxWidth;el('fontColor').value=t.color;el('textShadow').checked=t.shadow;el('textBold').checked=t.bold;el('rights').value=project.rights;el('sourceNote').value=project.sourceNote;el('charCount').textContent=t.content.length;el('fontSizeValue').textContent=t.size+' px';el('posXValue').textContent=t.x+'%';el('posYValue').textContent=t.y+'%';el('textWidthValue').textContent=t.maxWidth+'%';el('imageLabel').textContent='현재: '+project.bg.name;updateTemplateList();render();}
+let activeLayer='text';
+function currentText(){return project[activeLayer]||project.text;}
+el('layerSelect').onchange=()=>{
+ activeLayer=el('layerSelect').value;
+ refreshControls();
+ el('captionInput').focus();
+};
+function refreshControls(){
+ if(!project.eventInfo)activeLayer='text';
+ el('layerField').hidden=!project.eventInfo;
+ el('layerSelect').value=activeLayer;
+ el('captionLabel').textContent=project.eventInfo?(activeLayer==='text'?'행사명':'일시 · 장소'):'이미지에 넣을 문구';
+ const t=currentText();el('captionInput').value=t.content;el('fontFamily').value=t.font;el('alignSelect').value=t.align;el('fontSize').value=t.size;el('posX').value=t.x;el('posY').value=t.y;el('textWidth').value=t.maxWidth;el('fontColor').value=t.color;el('textShadow').checked=t.shadow;el('textBold').checked=t.bold;el('rights').value=project.rights;el('sourceNote').value=project.sourceNote;el('charCount').textContent=t.content.length;el('fontSizeValue').textContent=t.size+' px';el('posXValue').textContent=t.x+'%';el('posYValue').textContent=t.y+'%';el('textWidthValue').textContent=t.maxWidth+'%';el('imageLabel').textContent='현재: '+project.bg.name;updateTemplateList();render();}
 function updateTemplateList(){const select=el('templateSelect');select.replaceChildren();if(!templates.length){const opt=document.createElement('option');opt.textContent='저장된 템플릿 없음';opt.value='';select.append(opt);return;}for(const tpl of templates){const opt=document.createElement('option');opt.value=tpl.id;opt.textContent=tpl.name;select.append(opt);}if(templates.some(t=>t.id===selectedId))select.value=selectedId;else select.selectedIndex=0;}
 function loadImageFromData(uri){return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{if(!img.naturalWidth||!img.naturalHeight)return reject(new Error('이미지 크기가 잘못되었습니다.'));resolve(img);};img.onerror=()=>reject(new Error('이미지 파일을 열 수 없습니다.'));img.src=uri;});}
-async function applyProject(candidate,{save=true}={}){const reason=validProject(candidate);if(reason)throw new Error(reason);let image=null;if(candidate.bg.type==='image')image=await loadImageFromData(candidate.bg.data);project=safeClone(candidate);bgImage=image;refreshControls();hasUnsaved=false;if(save)persist();}
-for(const e of ['captionInput','fontSize','posX','posY','textWidth','fontColor','fontFamily','alignSelect','textShadow','textBold','rights','sourceNote'])el(e).addEventListener('input',()=>{const t=project.text;t.content=el('captionInput').value;t.size=+el('fontSize').value;t.x=+el('posX').value;t.y=+el('posY').value;t.maxWidth=+el('textWidth').value;t.color=el('fontColor').value;t.font=el('fontFamily').value;t.align=el('alignSelect').value;t.shadow=el('textShadow').checked;t.bold=el('textBold').checked;project.rights=el('rights').value;project.sourceNote=el('sourceNote').value;el('charCount').textContent=t.content.length;el('fontSizeValue').textContent=t.size+' px';el('posXValue').textContent=t.x+'%';el('posYValue').textContent=t.y+'%';el('textWidthValue').textContent=t.maxWidth+'%';render();setDirty();});
+async function applyProject(candidate,{save=true}={}){const reason=validProject(candidate);if(reason)throw new Error(reason);let image=null;if(candidate.bg.type==='image')image=await loadImageFromData(candidate.bg.data);project=safeClone(candidate);activeLayer='text';bgImage=image;refreshControls();hasUnsaved=false;if(save)persist();}
+for(const e of ['captionInput','fontSize','posX','posY','textWidth','fontColor','fontFamily','alignSelect','textShadow','textBold','rights','sourceNote'])el(e).addEventListener('input',()=>{const t=currentText();t.content=el('captionInput').value;t.size=+el('fontSize').value;t.x=+el('posX').value;t.y=+el('posY').value;t.maxWidth=+el('textWidth').value;t.color=el('fontColor').value;t.font=el('fontFamily').value;t.align=el('alignSelect').value;t.shadow=el('textShadow').checked;t.bold=el('textBold').checked;project.rights=el('rights').value;project.sourceNote=el('sourceNote').value;el('charCount').textContent=t.content.length;el('fontSizeValue').textContent=t.size+' px';el('posXValue').textContent=t.x+'%';el('posYValue').textContent=t.y+'%';el('textWidthValue').textContent=t.maxWidth+'%';render();setDirty();});
 for(const b of document.querySelectorAll('.ratio-btn'))b.addEventListener('click',()=>{project.ratio=b.dataset.ratio;render();setDirty();status(project.ratio+' 비율을 적용했습니다. 다운로드 파일도 동일한 비율로 만들어집니다.');});
 for(const b of document.querySelectorAll('.sample'))b.addEventListener('click',()=>{project.bg={type:'generated',style:b.dataset.style,data:null,name:'도구 자체 생성 배경 · '+b.textContent.trim()};project.rights='self';project.sourceNote='FRAME LAB 자체 생성 배경';bgImage=null;refreshControls();setDirty();status('기본 배경을 변경했습니다. 업로드 이미지가 있던 경우 현재 편집에서는 교체됩니다.');});
-let pointerActive=false;function placeText(ev){const r=CANVAS.getBoundingClientRect();if(!r.width||!r.height)return;project.text.x=+Math.max(0,Math.min(100,(ev.clientX-r.left)/r.width*100)).toFixed(1);project.text.y=+Math.max(0,Math.min(100,(ev.clientY-r.top)/r.height*100)).toFixed(1);el('posX').value=project.text.x;el('posY').value=project.text.y;el('posXValue').textContent=Math.round(project.text.x)+'%';el('posYValue').textContent=Math.round(project.text.y)+'%';render();setDirty();}
-CANVAS.addEventListener('pointerdown',ev=>{pointerActive=true;CANVAS.setPointerCapture(ev.pointerId);placeText(ev);});CANVAS.addEventListener('pointermove',ev=>{if(pointerActive)placeText(ev)});CANVAS.addEventListener('pointerup',()=>pointerActive=false);CANVAS.addEventListener('pointercancel',()=>pointerActive=false);
+let drag=null;
+function canvasPoint(ev){
+ const r=CANVAS.getBoundingClientRect();
+ return {x:(ev.clientX-r.left)*100/r.width,y:(ev.clientY-r.top)*100/r.height};
+}
+function moveCaption(point){
+ const t=currentText();
+ t.x=Math.max(0,Math.min(100,point.x+drag.dx));
+ t.y=Math.max(0,Math.min(100,point.y+drag.dy));
+ refreshControls();setDirty();
+}
+CANVAS.addEventListener('pointerdown',ev=>{
+ const point=canvasPoint(ev);
+ let hit=false;
+ if(project.eventInfo){
+  for(const key of ['eventInfo','text']){
+   const layer=project[key],w=CANVAS.width,h=CANVAS.height;
+   const layout=calculateLayout(CTX,{text:layer},w,h);
+   const x=point.x*w/100,y=point.y*h/100;
+   if(layer.content&&x>=layout.left&&x<=layout.left+layout.maxWidth&&y>=layout.top&&y<=layout.top+layout.height){
+    activeLayer=key;hit=true;break;
+   }
+  }
+ }
+ const t=currentText();
+ drag={dx:hit?t.x-point.x:0,dy:hit?t.y-point.y:0};
+ CANVAS.setPointerCapture(ev.pointerId);
+ if(hit)refreshControls();else moveCaption(point);
+});
+CANVAS.addEventListener('pointermove',ev=>{if(drag)moveCaption(canvasPoint(ev));});
+CANVAS.addEventListener('lostpointercapture',()=>{drag=null;});
 async function processImageFile(file){if(!file)return;const name=file.name||'이미지';if(file.size>MAX_UPLOAD){status('이미지는 최대 12MB까지 업로드할 수 있습니다. 기존 이미지는 유지됩니다.','error');return;}
  if(!/\.(png|jpe?g)$/i.test(name)||!['image/png','image/jpeg'].includes(file.type)){status('PNG 또는 JPEG 형식만 선택할 수 있습니다. 기존 이미지는 유지됩니다.','error');return;}
  try{const head=new Uint8Array(await file.slice(0,12).arrayBuffer());const png=head.length>=8&&head[0]===137&&head[1]===80&&head[2]===78&&head[3]===71&&head[4]===13&&head[5]===10;const jpg=head[0]===255&&head[1]===216&&head[2]===255;if(!(file.type==='image/png'&&png||file.type==='image/jpeg'&&jpg))throw new Error('파일 확장자와 실제 이미지 형식이 일치하지 않습니다.');
@@ -518,6 +576,11 @@ async function showGallery(){
   data.bg={type:'image',style:'teal',name:design.name+' 그래픽',data:backgrounds[index]};
   data.sourceNote='FRAME LAB 자체 제작 그래픽';
   Object.assign(data.text,{content:design.caption,y:design.y,size:design.size,color:design.color,align:design.align,shadow:false});
+  if(index===0){
+   data.text.content='오픈 스튜디오';
+   data.text.y=21;
+   data.eventInfo={...data.text,content:'토요일 오후 두 시  ·  1층 전시실',y:32,size:38,bold:false};
+  }
   const thumb=document.createElement('canvas'),button=document.createElement('button');
   const label=document.createElement('span'),name=document.createElement('strong'),meta=document.createElement('small');
   name.textContent=design.name;meta.textContent=design.ratio+' · 편집하기';label.append(name,meta);
